@@ -155,6 +155,39 @@ DEFECT_QUESTIONS = [
 ]
 
 
+# --- دوال تحويل الوقت (12 ساعة بالعربي <-> 24 ساعة) ---
+def format_time_12h(hhmm: str) -> str:
+    try:
+        h, m = map(int, str(hhmm).split(":"))
+        period = "صباحاً" if h < 12 else "مساءً"
+        h12 = h % 12
+        if h12 == 0:
+            h12 = 12
+        return f"{h12}:{m:02d} {period}"
+    except Exception:
+        return str(hhmm)
+
+
+def split_24h_to_12h(hhmm: str):
+    try:
+        h, m = map(int, str(hhmm).split(":"))
+        period = "صباحاً" if h < 12 else "مساءً"
+        h12 = h % 12
+        if h12 == 0:
+            h12 = 12
+        return h12, m, period
+    except Exception:
+        return 8, 0, "مساءً"
+
+
+def combine_12h_to_24h(h12: int, m: int, period: str) -> str:
+    if period == "صباحاً":
+        h24 = 0 if h12 == 12 else h12
+    else:
+        h24 = 12 if h12 == 12 else h12 + 12
+    return f"{h24:02d}:{m:02d}"
+
+
 # --- دوال التحقق التلقائي من المنطقة الزمنية (المتصفح مقابل الـ IP) ---
 def get_browser_timezone() -> str:
     return getattr(st.context, "timezone", None) or ""
@@ -173,7 +206,6 @@ def get_client_ip() -> str:
 
 @st.cache_data(ttl=600, show_spinner=False)
 def fetch_ip_timezone_info(ip: str):
-    # المصدر الأساسي (HTTPS ومجاني)
     try:
         r = requests.get(f"https://ipwho.is/{ip}", timeout=6)
         data = r.json()
@@ -185,7 +217,6 @@ def fetch_ip_timezone_info(ip: str):
     except Exception:
         pass
 
-    # المصدر الاحتياطي
     try:
         r = requests.get(
             f"http://ip-api.com/json/{ip}?fields=status,timezone,offset",
@@ -209,7 +240,6 @@ def verify_timezone_match(browser_tz: str) -> tuple[bool, str]:
 
     ip = get_client_ip()
     if not ip or ip in ("127.0.0.1", "::1") or ip.startswith(("10.", "192.168.")):
-        # عند التشغيل المحلي فقط
         return True, ""
 
     ip_info = fetch_ip_timezone_info(ip)
@@ -404,14 +434,6 @@ def esc(text: str) -> str:
     return html.escape(str(text or "")).replace("\n", "<br>")
 
 
-def parse_hhmm(hhmm: str) -> datetime.time:
-    try:
-        h, m = str(hhmm).split(":")
-        return datetime.time(int(h), int(m))
-    except Exception:
-        return datetime.time(20, 0)
-
-
 # --- ترويسة الموقع ---
 st.title("🌙 الجرد المسائي")
 st.markdown(
@@ -455,8 +477,8 @@ with tab_form:
 
             gs = st.session_state.login_gate_status
             if gs:
-                open_t = gs.get("open_time", "20:00")
-                close_t = gs.get("close_time", "00:30")
+                open_t = format_time_12h(gs.get("open_time", "20:00"))
+                close_t = format_time_12h(gs.get("close_time", "00:30"))
                 override_m = gs.get("override_mode", "auto")
                 elapsed = int(time.time() - (st.session_state.login_gate_ts or time.time()))
 
@@ -797,7 +819,7 @@ with tab_form:
         st.divider()
 
         # -----------------------------------------------------
-        # التحقق الشامل والإرسال (مع إعادة فحص تطابق الـ IP والقرار النهائي من الخادم)
+        # التحقق الشامل والإرسال (إعادة فحص الـ IP + القرار النهائي من السيرفر)
         # -----------------------------------------------------
         if st.button("إرسال الجرد المسائي", type="primary", use_container_width=True):
             current_tz = get_browser_timezone() or st.session_state.user_tz
@@ -994,7 +1016,7 @@ with tab_form:
     )
 
 # =========================================================
-# تبويب 2: لوحة تحكم المدير (الوقت + الفتح الاستثنائي + القائمة البيضاء)
+# تبويب 2: لوحة تحكم المدير (الوقت بصيغة 12 ساعة + الفتح الاستثنائي + القائمة البيضاء)
 # =========================================================
 with tab_admin:
     if not st.session_state.admin_logged_in:
@@ -1024,8 +1046,8 @@ with tab_admin:
                 cur_set = {}
                 st.error(f"تعذر جلب إعدادات الوقت: {e}")
 
-            cur_open = parse_hhmm(cur_set.get("open_time", "20:00"))
-            cur_close = parse_hhmm(cur_set.get("close_time", "00:30"))
+            open_h, open_m, open_p = split_24h_to_12h(cur_set.get("open_time", "20:00"))
+            close_h, close_m, close_p = split_24h_to_12h(cur_set.get("close_time", "00:30"))
             cur_mode = cur_set.get("override_mode", "auto")
 
             mode_labels = {
@@ -1034,12 +1056,27 @@ with tab_admin:
                 "force_closed": "إغلاق استثنائي فوري (تجاهل الوقت)",
             }
             mode_keys = list(mode_labels.keys())
+            hours_list = list(range(1, 13))
+            mins_list = list(range(0, 60))
+            periods_list = ["مساءً", "صباحاً"]
 
-            t1, t2 = st.columns(2)
-            with t1:
-                new_open_time = st.time_input("وقت فتح البوابة (بالتوقيت المحلي لكل عضو)", value=cur_open, step=60)
-            with t2:
-                new_close_time = st.time_input("وقت إغلاق البوابة (يدعم ما بعد منتصف الليل)", value=cur_close, step=60)
+            st.markdown("**وقت فتح البوابة (بالتوقيت المحلي لكل عضو):**")
+            o1, o2, o3 = st.columns(3)
+            with o1:
+                sel_open_h = st.selectbox("الساعة", hours_list, index=hours_list.index(open_h), key="open_h")
+            with o2:
+                sel_open_m = st.selectbox("الدقيقة", mins_list, index=mins_list.index(open_m), format_func=lambda x: f"{x:02d}", key="open_m")
+            with o3:
+                sel_open_p = st.selectbox("الفترة", periods_list, index=periods_list.index(open_p), key="open_p")
+
+            st.markdown("**وقت إغلاق البوابة (يدعم ما بعد منتصف الليل):**")
+            c1_t, c2_t, c3_t = st.columns(3)
+            with c1_t:
+                sel_close_h = st.selectbox("الساعة", hours_list, index=hours_list.index(close_h), key="close_h")
+            with c2_t:
+                sel_close_m = st.selectbox("الدقيقة", mins_list, index=mins_list.index(close_m), format_func=lambda x: f"{x:02d}", key="close_m")
+            with c3_t:
+                sel_close_p = st.selectbox("الفترة", periods_list, index=periods_list.index(close_p), key="close_p")
 
             selected_mode = st.radio(
                 "حالة البوابة",
@@ -1050,12 +1087,14 @@ with tab_admin:
             )
 
             if st.button("حفظ إعدادات البوابة", type="primary"):
+                open_24 = combine_12h_to_24h(sel_open_h, sel_open_m, sel_open_p)
+                close_24 = combine_12h_to_24h(sel_close_h, sel_close_m, sel_close_p)
                 with st.spinner("جاري حفظ إعدادات البوابة..."):
                     upd = call_apps_script(
                         {
                             "action": "admin_update_settings",
-                            "open_time": new_open_time.strftime("%H:%M"),
-                            "close_time": new_close_time.strftime("%H:%M"),
+                            "open_time": open_24,
+                            "close_time": close_24,
                             "override_mode": selected_mode,
                         }
                     )

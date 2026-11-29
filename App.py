@@ -1,6 +1,8 @@
 import datetime
 import html
 import time
+from zoneinfo import ZoneInfo
+
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
@@ -153,6 +155,84 @@ DEFECT_QUESTIONS = [
 ]
 
 
+# --- دوال التحقق التلقائي من المنطقة الزمنية (المتصفح مقابل الـ IP) ---
+def get_browser_timezone() -> str:
+    return getattr(st.context, "timezone", None) or ""
+
+
+def get_client_ip() -> str:
+    try:
+        headers = st.context.headers
+        xff = headers.get("X-Forwarded-For") or headers.get("x-forwarded-for") or ""
+        if xff:
+            return xff.split(",")[0].strip()
+        return (headers.get("X-Real-Ip") or headers.get("x-real-ip") or "").strip()
+    except Exception:
+        return ""
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def fetch_ip_timezone_info(ip: str):
+    # المصدر الأساسي (HTTPS ومجاني)
+    try:
+        r = requests.get(f"https://ipwho.is/{ip}", timeout=6)
+        data = r.json()
+        if data.get("success") and data.get("timezone"):
+            return {
+                "timezone": data["timezone"].get("id", ""),
+                "offset": int(data["timezone"].get("offset", 0)),
+            }
+    except Exception:
+        pass
+
+    # المصدر الاحتياطي
+    try:
+        r = requests.get(
+            f"http://ip-api.com/json/{ip}?fields=status,timezone,offset",
+            timeout=6,
+        )
+        data = r.json()
+        if data.get("status") == "success":
+            return {
+                "timezone": data.get("timezone", ""),
+                "offset": int(data.get("offset", 0)),
+            }
+    except Exception:
+        pass
+
+    return None
+
+
+def verify_timezone_match(browser_tz: str) -> tuple[bool, str]:
+    if not browser_tz:
+        return False, "تعذر اكتشاف منطقتك الزمنية تلقائياً من المتصفح. يرجى تحديث الصفحة أو السماح بمشاركة التوقيت."
+
+    ip = get_client_ip()
+    if not ip or ip in ("127.0.0.1", "::1") or ip.startswith(("10.", "192.168.")):
+        # عند التشغيل المحلي فقط
+        return True, ""
+
+    ip_info = fetch_ip_timezone_info(ip)
+    if not ip_info:
+        return False, "تعذر التحقق من موقع اتصالك بالإنترنت حالياً. يرجى تحديث الصفحة والمحاولة مرة أخرى."
+
+    try:
+        browser_offset = int(
+            datetime.datetime.now(ZoneInfo(browser_tz)).utcoffset().total_seconds()
+        )
+    except Exception:
+        return False, "المنطقة الزمنية لجهازك غير صالحة."
+
+    if browser_offset != ip_info["offset"]:
+        return (
+            False,
+            "⛔ تم رفض الدخول: المنطقة الزمنية لجهازك لا تطابق موقع اتصالك بالإنترنت. "
+            "يرجى تفعيل «التوقيت التلقائي» في إعدادات جهازك وإيقاف أي VPN، ثم تحديث الصفحة.",
+        )
+
+    return True, ""
+
+
 # --- دوال الاتصال بالخادم ---
 def call_apps_script(payload: dict) -> dict:
     if "API_TOKEN" in st.secrets:
@@ -162,16 +242,7 @@ def call_apps_script(payload: dict) -> dict:
     return resp.json()
 
 
-def get_browser_timezone() -> str:
-    return getattr(st.context, "timezone", None) or ""
-
-
 def render_countdown_timer(seconds_left: int, mode: str = "closing"):
-    """
-    mode:
-      - 'closing': عداد تنازلي لإغلاق البوابة أثناء تعبئة الجرد
-      - 'opening': عداد تنازلي لفتح البوابة عندما تكون مغلقة
-    """
     seconds_left = max(0, int(seconds_left))
     if mode == "closing":
         title_txt = "⏳ الوقت المتبقي لإغلاق البوابة"
@@ -254,23 +325,19 @@ def render_countdown_timer(seconds_left: int, mode: str = "closing"):
 
           if (mode === "closing") {{
             if (remaining <= 300) {{
-              // آخر 5 دقائق: أحمر
               box.style.backgroundColor = "#4a0000";
               box.style.borderColor = "#cf6679";
               box.style.color = "#ffcdd2";
             }} else if (remaining <= 900) {{
-              // آخر 15 دقيقة: برتقالي تحذيري
               box.style.backgroundColor = "#3b2200";
               box.style.borderColor = "#ff9800";
               box.style.color = "#ffe0b2";
             }} else {{
-              // طبيعي: فيروزي
               box.style.backgroundColor = "#162221";
               box.style.borderColor = "#03dac6";
               box.style.color = "#e0f2f1";
             }}
           }} else {{
-            // وضع انتظار الفتح: بنفسجي هادئ
             box.style.backgroundColor = "#26124d";
             box.style.borderColor = "#bb86fc";
             box.style.color = "#e0c3fc";
@@ -369,11 +436,14 @@ with tab_form:
 
     elif not st.session_state.authenticated:
         detected_tz = get_browser_timezone()
+        tz_ok, tz_err = verify_timezone_match(detected_tz)
 
-        if not detected_tz:
-            st.error("تعذر اكتشاف منطقتك الزمنية تلقائياً من المتصفح. يرجى تحديث الصفحة أو السماح للمتصفح بمشاركة المنطقة الزمنية.")
+        if not tz_ok:
+            st.error(tz_err)
+            if st.button("🔄 إعادة التحقق", use_container_width=True):
+                st.session_state.login_gate_status = None
+                st.rerun()
         else:
-            # جلب حالة البوابة مرة واحدة عند فتح صفحة الدخول
             if st.session_state.login_gate_status is None:
                 try:
                     g_res = call_apps_script({"action": "get_gate_status", "timezone": detected_tz})
@@ -420,7 +490,7 @@ with tab_form:
                         rem_secs = max(0, int(gs.get("remaining_seconds") or 0) - elapsed)
                         render_countdown_timer(rem_secs, mode="closing")
 
-                    st.caption(f"المنطقة الزمنية المكتشفة تلقائياً: `{detected_tz}`")
+                    st.caption(f"المنطقة الزمنية المكتشفة والمتحقق منها: `{detected_tz}`")
                     login_email = st.text_input("البريد الإلكتروني المسجل *", placeholder="example@gmail.com")
                     if st.button("دخول إلى الجرد المسائي", type="primary", use_container_width=True):
                         if not login_email.strip():
@@ -455,7 +525,6 @@ with tab_form:
                                     st.error(f"حدث خطأ أثناء الاتصال بالخادم: {e}")
 
     else:
-        # شريط معلومات المستخدم المسجل + العداد التنازلي الحي
         c_info, c_out = st.columns([4, 1])
         with c_info:
             st.success(
@@ -728,16 +797,14 @@ with tab_form:
         st.divider()
 
         # -----------------------------------------------------
-        # التحقق الشامل والإرسال (مع الرفض الصارم عند انتهاء الوقت)
+        # التحقق الشامل والإرسال (مع إعادة فحص تطابق الـ IP والقرار النهائي من الخادم)
         # -----------------------------------------------------
         if st.button("إرسال الجرد المسائي", type="primary", use_container_width=True):
-            # تحقق صارم من الوقت قبل الإرسال
-            if (
-                gs_active.get("override_mode") == "auto"
-                and st.session_state.gate_deadline_ts is not None
-                and time.time() >= st.session_state.gate_deadline_ts
-            ):
-                st.error("⛔ تم رفض التقديم بشكل صارم: انتهى الوقت المحدد وأُغلقت البوابة.")
+            current_tz = get_browser_timezone() or st.session_state.user_tz
+            tz_ok_submit, tz_err_submit = verify_timezone_match(current_tz)
+
+            if not tz_ok_submit:
+                st.error(tz_err_submit)
             else:
                 errors = []
 
@@ -863,7 +930,7 @@ with tab_form:
                     payload = {
                         "action": "submit_form",
                         "email": st.session_state.user_email,
-                        "timezone": get_browser_timezone() or st.session_state.user_tz,
+                        "timezone": current_tz,
                         "q1": q1_ans,
                         "q1_formatted": "\n\n".join(q1_formatted_parts),
                         "q1_html": "".join(q1_html_parts),
@@ -906,6 +973,12 @@ with tab_form:
                                 st.session_state.submitted_message = res.get("message", "تم الإرسال بنجاح.")
                                 st.rerun()
                             else:
+                                if res.get("gate_status"):
+                                    st.session_state.gate_status = res["gate_status"]
+                                    rem = res["gate_status"].get("remaining_seconds")
+                                    st.session_state.gate_deadline_ts = (
+                                        time.time() + int(rem) if rem is not None else None
+                                    )
                                 st.error(res.get("message", "تعذر إرسال الجرد."))
                         except Exception as e:
                             st.error(f"حدث خطأ أثناء الإرسال: {e}")
@@ -942,7 +1015,6 @@ with tab_admin:
                 st.session_state.admin_logged_in = False
                 st.rerun()
 
-        # --- قسم 1: إعدادات وقت البوابة والفتح الاستثنائي ---
         with st.container(border=True):
             st.markdown("### ⏰ إعدادات وقت البوابة والفتح الاستثنائي")
             try:
@@ -995,7 +1067,6 @@ with tab_admin:
 
         st.divider()
 
-        # --- قسم 2: إدارة القائمة البيضاء ---
         st.markdown("### 👥 إدارة القائمة البيضاء (الاسم + البريد الإلكتروني)")
         with st.container(border=True):
             st.markdown("**إضافة عضو جديد أو تحديث اسمه**")

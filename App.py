@@ -395,6 +395,9 @@ def init_state():
         "user_email": "",
         "user_name": "",
         "user_tz": "",
+        "inventory_count": 0,
+        "already_submitted_today": False,
+        "inventory_date": "",
         "gate_status": None,
         "gate_deadline_ts": None,
         "login_gate_status": None,
@@ -409,6 +412,7 @@ def init_state():
         "q4_ids": [0],
         "q4_next_id": 1,
         "submitted_success": False,
+        "submitted_relapsed": False,
         "submitted_message": "",
     }
     for k, v in defaults.items():
@@ -448,10 +452,14 @@ tab_form, tab_admin = st.tabs(["📝 الجرد المسائي", "🔐 لوحة 
 # =========================================================
 with tab_form:
     if st.session_state.submitted_success:
-        st.success(st.session_state.submitted_message)
-        st.balloons()
+        if st.session_state.submitted_relapsed:
+            st.warning(st.session_state.submitted_message)
+        else:
+            st.success(st.session_state.submitted_message)
+            st.balloons()
         if st.button("العودة إلى صفحة الدخول"):
             st.session_state.submitted_success = False
+            st.session_state.submitted_relapsed = False
             st.session_state.authenticated = False
             st.session_state.login_gate_status = None
             st.rerun()
@@ -532,6 +540,11 @@ with tab_form:
                                         st.session_state.user_email = res["email"]
                                         st.session_state.user_name = res["name"]
                                         st.session_state.user_tz = detected_tz
+                                        st.session_state.inventory_count = int(res.get("inventory_count", 0))
+                                        st.session_state.already_submitted_today = bool(
+                                            res.get("already_submitted_today", False)
+                                        )
+                                        st.session_state.inventory_date = res.get("inventory_date", "")
                                         st.session_state.gate_status = res.get("gate_status", {})
                                         rem = st.session_state.gate_status.get("remaining_seconds")
                                         st.session_state.gate_deadline_ts = (
@@ -550,13 +563,21 @@ with tab_form:
         c_info, c_out = st.columns([4, 1])
         with c_info:
             st.success(
-                f"أهلاً بك يا **{st.session_state.user_name}** ({st.session_state.user_email}) | التوقيت: `{st.session_state.user_tz}`"
+                f"أهلاً بك يا **{st.session_state.user_name}** ({st.session_state.user_email}) | "
+                f"📊 رصيد جرودك: **{st.session_state.inventory_count}** | التوقيت: `{st.session_state.user_tz}`"
             )
         with c_out:
             if st.button("خروج", use_container_width=True):
                 st.session_state.authenticated = False
                 st.session_state.login_gate_status = None
                 st.rerun()
+
+        if st.session_state.already_submitted_today:
+            st.warning(
+                f"⚠️ **تنبيه تكرار لنفس الليلة ({st.session_state.inventory_date}):** "
+                "لديك جرد مُرسل بالفعل لهذه الليلة. في حال إرسال جرد جديد، سيتم **حذف جردك السابق نهائياً** "
+                "واستبداله بالجديد، مع بقاء مواعيد البوابة وموعد التسليم القادم دون أي تغيير."
+            )
 
         gs_active = st.session_state.gate_status or {}
         if gs_active.get("override_mode") == "force_open":
@@ -675,11 +696,11 @@ with tab_form:
 
                     st.markdown("**4. العمود الرابع — الحقيقة التي أهرب منها (راجع الكتاب الكبير صفحة 44)**")
                     st.markdown(
-                        '<div class="guide-text">تجاهل الشخص الآخر كليًّا، هذا جردك وليس جردهم. انظر إلى الأمور التي تقوم بها للتمسك بالاستياء وحماية نفسك ومنظرك (أنا أتحاشى، أنا أنم، أنا أصرخ). ابقَ مركزًا على ما أبصرته من العمود الأول وحتى الإدراك.</div>',
+                        '<div class="guide-text">تجاهل الشخص الآخر كليًّا، هذا جردك وليس جردهم. انظر إلى الأمور التي تقوم بها للتمسك بالاستياء وحماية نفسك ومنظرك (أنا أتحاشى، أنا أنم، أنا أصرخ). ابقَ مركزًا على ما أبصرته من العمود الأول وحتى الإدراك.</div>',
                         unsafe_allow_html=True,
                     )
                     c4_self_seeking = st.text_area(
-                        "4.1 محبًّا لذاتي — ماذا فعلت؟ أين كنت لألام؟ (أفعالي الأنانية هي: قم بوصف سلوكك الأناني) *",
+                        "4.1 محبًّا لذاتي — ماذا فعلت؟ أين كنت لألام؟ (أفعالي الأنانية هي: قم بوصف سلوكك الأناني) *",
                         key=f"q1_{rid}_c4_self_seeking",
                         height=80,
                     )
@@ -808,7 +829,10 @@ with tab_form:
             key="q14_main",
         )
         if q14_ans == "نعم":
-            st.warning("لو كان الجواب نعم، فقد انتكست وتم تعليق التوجيه حتى تحقيق شروط العودة.")
+            st.warning(
+                "⚠️ لو كان الجواب نعم، فسيتم حفظ هذا الجرد وتعليق التوجيه آلياً لمدة شهر رصانة متواصل (30 يوماً)، "
+                "على أن يبدأ عدّاد الجرود من الصفر عند عودتك."
+            )
 
         q15_ans = st.text_area(
             "15) قم بكتابة اشتهاءاتك غير المتعمدة التي حصلت اليوم (إجباري — اكتب «لا يوجد» إن لم تحصل) *",
@@ -818,8 +842,14 @@ with tab_form:
 
         st.divider()
 
+        confirm_replace = True
+        if st.session_state.already_submitted_today:
+            confirm_replace = st.checkbox(
+                "أؤكد علمي بأن إرسال هذا الجرد سيحذف جردي السابق لهذه الليلة ويستبدله بالجديد دون أي تغيير في مواعيد التسليم."
+            )
+
         # -----------------------------------------------------
-        # التحقق الشامل والإرسال (إعادة فحص الـ IP + القرار النهائي من السيرفر)
+        # التحقق الشامل والإرسال
         # -----------------------------------------------------
         if st.button("إرسال الجرد المسائي", type="primary", use_container_width=True):
             current_tz = get_browser_timezone() or st.session_state.user_tz
@@ -827,6 +857,8 @@ with tab_form:
 
             if not tz_ok_submit:
                 st.error(tz_err_submit)
+            elif st.session_state.already_submitted_today and not confirm_replace:
+                st.error("يرجى تأكيد مربع استبدال الجرد السابق لهذه الليلة قبل الإرسال.")
             else:
                 errors = []
 
@@ -859,7 +891,7 @@ with tab_form:
                             errors.append(f"{tag}: العمود 3.5 (الإدراك)")
 
                         if not r["c4_self_seeking"].strip():
-                            errors.append(f"{tag}: العمود الرابع — محبًّا لذاتي")
+                            errors.append(f"{tag}: العمود الرابع — محبًّا لذاتي")
                         if not r["c4_selfish"].strip():
                             errors.append(f"{tag}: العمود الرابع — أناني")
                         if not r["c4_dishonest"].strip():
@@ -992,6 +1024,7 @@ with tab_form:
                             res = call_apps_script(payload)
                             if res.get("success"):
                                 st.session_state.submitted_success = True
+                                st.session_state.submitted_relapsed = bool(res.get("relapsed", False))
                                 st.session_state.submitted_message = res.get("message", "تم الإرسال بنجاح.")
                                 st.rerun()
                             else:
@@ -1016,7 +1049,7 @@ with tab_form:
     )
 
 # =========================================================
-# تبويب 2: لوحة تحكم المدير (الوقت بصيغة 12 ساعة + الفتح الاستثنائي + القائمة البيضاء)
+# تبويب 2: لوحة تحكم المدير
 # =========================================================
 with tab_admin:
     if not st.session_state.admin_logged_in:
@@ -1053,7 +1086,7 @@ with tab_admin:
             mode_labels = {
                 "auto": "تلقائي حسب الوقت المحدد",
                 "force_open": "فتح استثنائي فوري (تجاهل الوقت)",
-                "force_closed": "إغلاق استثنائي فوري (تجاهل الوقت)",
+                "force_closed": "إغلاق استثنائي فوري (تجاهل الوقت ووقف الإنهاء الآلي)",
             }
             mode_keys = list(mode_labels.keys())
             hours_list = list(range(1, 13))
@@ -1106,9 +1139,70 @@ with tab_admin:
 
         st.divider()
 
-        st.markdown("### 👥 إدارة القائمة البيضاء (الاسم + البريد الإلكتروني)")
+        st.markdown("### 👥 إدارة القائمة البيضاء وحالات التوجيه")
+        wl_data = []
+        try:
+            res = call_apps_script({"action": "admin_get_whitelist"})
+            if res.get("success"):
+                wl_data = res.get("whitelist", [])
+            else:
+                st.error(res.get("message"))
+        except Exception as e:
+            st.error(f"تعذر تحميل القائمة: {e}")
+
         with st.container(border=True):
-            st.markdown("**إضافة عضو جديد أو تحديث اسمه**")
+            st.markdown("**🔄 تغيير حالة عضو (قبول عذر / عودة بعد شهر رصانة / تجميد / إنهاء)**")
+            if wl_data:
+                member_options = {
+                    f"{row['الاسم']} ({row['البريد الإلكتروني']}) — [{row['الحالة']}]": row["البريد الإلكتروني"]
+                    for row in wl_data
+                }
+                selected_label = st.selectbox("اختر العضو", list(member_options.keys()), key="adm_status_member")
+                target_email = member_options[selected_label]
+
+                status_actions = {
+                    "reactivate_excused": "✅ إعادة تفعيل بعذر مقبول (نشط — مع الاحتفاظ برصيد الجرود)",
+                    "reactivate_sobriety": "🌱 إعادة تفعيل بعد إتمام شهر رصانة (نشط — تصفير العداد إلى 0)",
+                    "freeze": "⏸️ تجميد مؤقت بعذر مسبق (مجمد بعذر — إيقاف مؤقت الـ 30.5 ساعة)",
+                    "terminate": "⛔ إنهاء التوجيه يدوياً (توجيه منتهي)",
+                    "relapse": "⚠️ تعليق التوجيه لانتكاسة (توجيه معلق — قفل 30 يوماً)",
+                }
+                chosen_action = st.selectbox(
+                    "الإجراء المطلوب",
+                    list(status_actions.keys()),
+                    format_func=lambda k: status_actions[k],
+                    key="adm_status_action",
+                )
+
+                c_opt1, c_opt2 = st.columns(2)
+                with c_opt1:
+                    send_email_flag = st.checkbox("إرسال إيميل إشعار للعضو (مع CC للمشرفين)", value=True)
+                with c_opt2:
+                    bypass_lock = False
+                    if chosen_action == "reactivate_sobriety":
+                        bypass_lock = st.checkbox("تجاوز شرط الـ 30 يوماً استثنائياً", value=False)
+
+                if st.button("تطبيق تغيير الحالة", type="primary"):
+                    with st.spinner("جاري تحديث حالة العضو..."):
+                        st_res = call_apps_script(
+                            {
+                                "action": "admin_update_member_status",
+                                "email": target_email,
+                                "status_action": chosen_action,
+                                "send_email": send_email_flag,
+                                "bypass_sobriety_lock": bypass_lock,
+                            }
+                        )
+                        if st_res.get("success"):
+                            st.success(st_res.get("message"))
+                            st.rerun()
+                        else:
+                            st.error(st_res.get("message"))
+            else:
+                st.info("لا يوجد أعضاء مسجلون حالياً في القائمة.")
+
+        with st.container(border=True):
+            st.markdown("**➕ إضافة عضو جديد أو تحديث اسمه**")
             c1, c2 = st.columns(2)
             with c1:
                 new_email = st.text_input("البريد الإلكتروني", key="adm_new_email")
@@ -1128,13 +1222,14 @@ with tab_admin:
                         )
                         if res.get("success"):
                             st.success(res.get("message"))
+                            st.rerun()
                         else:
                             st.error(res.get("message"))
 
         with st.container(border=True):
-            st.markdown("**إزالة عضو من القائمة البيضاء**")
-            rem_email = st.text_input("البريد الإلكتروني المراد إزالته", key="adm_rem_email")
-            if st.button("إزالة من القائمة"):
+            st.markdown("**🗑️ إزالة عضو نهائياً من القائمة البيضاء**")
+            rem_email = st.text_input("البريد الإلكتروني المراد إزالته نهائياً", key="adm_rem_email")
+            if st.button("إزالة نهائية من القائمة"):
                 if not rem_email.strip():
                     st.error("يرجى إدخال البريد الإلكتروني.")
                 else:
@@ -1147,17 +1242,12 @@ with tab_admin:
                         )
                         if res.get("success"):
                             st.success(res.get("message"))
+                            st.rerun()
                         else:
                             st.error(res.get("message"))
 
-        st.markdown("**القائمة البيضاء الحالية:**")
+        st.markdown("**القائمة البيضاء وحالات التوجيه الحالية:**")
         if st.button("🔄 تحديث القائمة"):
             st.rerun()
-        try:
-            res = call_apps_script({"action": "admin_get_whitelist"})
-            if res.get("success"):
-                st.table(res.get("whitelist", []))
-            else:
-                st.error(res.get("message"))
-        except Exception as e:
-            st.error(f"تعذر تحميل القائمة: {e}")
+        if wl_data:
+            st.table(wl_data)

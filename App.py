@@ -275,7 +275,7 @@ def call_apps_script(payload: dict) -> dict:
 def render_countdown_timer(seconds_left: int, mode: str = "closing"):
     seconds_left = max(0, int(seconds_left))
     if mode == "closing":
-        title_txt = "⏳ الوقت المتبقي لإغلاق البوابة"
+        title_txt = "⏳ الوقت المتبقي لإغلاق البوابة (رفض صارم عند 00:00:00)"
         expired_txt = "⛔ انتهى الوقت — تم إغلاق البوابة (لن يُقبل الإرسال)"
     else:
         title_txt = "🔒 البوابة مغلقة حالياً — ستفتح بعد"
@@ -849,7 +849,7 @@ with tab_form:
             )
 
         # -----------------------------------------------------
-        # التحقق الشامل والإرسال
+        # التحقق الشامل والإرسال (رفض صارم عند انتهاء الوقت)
         # -----------------------------------------------------
         if st.button("إرسال الجرد المسائي", type="primary", use_container_width=True):
             current_tz = get_browser_timezone() or st.session_state.user_tz
@@ -1122,7 +1122,7 @@ with tab_admin:
             if st.button("حفظ إعدادات البوابة", type="primary"):
                 open_24 = combine_12h_to_24h(sel_open_h, sel_open_m, sel_open_p)
                 close_24 = combine_12h_to_24h(sel_close_h, sel_close_m, sel_close_p)
-                with st.spinner("جاري حفظ إعدادات البوابة..."):
+                with st.spinner("جاري حفظ إعدادات البوابة ومزامنة المواعيد..."):
                     upd = call_apps_script(
                         {
                             "action": "admin_update_settings",
@@ -1163,7 +1163,7 @@ with tab_admin:
                 status_actions = {
                     "reactivate_excused": "✅ إعادة تفعيل بعذر مقبول (نشط — مع الاحتفاظ برصيد الجرود)",
                     "reactivate_sobriety": "🌱 إعادة تفعيل بعد إتمام شهر رصانة (نشط — تصفير العداد إلى 0)",
-                    "freeze": "⏸️ تجميد مؤقت بعذر مسبق (مجمد بعذر — إيقاف مؤقت الـ 30.5 ساعة)",
+                    "freeze": "⏸️ تجميد مؤقت بعذر مسبق (مجمد بعذر — إيقاف المؤقت الآلي)",
                     "terminate": "⛔ إنهاء التوجيه يدوياً (توجيه منتهي)",
                     "relapse": "⚠️ تعليق التوجيه لانتكاسة (توجيه معلق — قفل 30 يوماً)",
                 }
